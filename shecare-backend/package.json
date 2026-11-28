@@ -6,6 +6,8 @@
   "scripts": {
     "build": "nest build",
     "start": "node dist.nosync/main.js",
+    "start:prod": "node --env-file=.env.production dist.nosync/main.js",
+    "worker:prod": "node --env-file=.env.production dist.nosync/worker.js",
     "start:dev": "nest start --watch",
     "worker": "node dist.nosync/worker.js",
     "worker:dev": "nest start --watch --entryFile worker",

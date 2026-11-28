@@ -26,10 +26,13 @@ const user = (url: string | undefined) => {
   try { return url ? decodeURIComponent(new URL(url).username) : ''; } catch { return ''; }
 };
 
-const dir = resolve(process.argv[2] ?? resolve(__dirname, '../../../infrastructure/docker/secrets'));
+const arg = resolve(process.argv[2] ?? resolve(__dirname, '../../../infrastructure/docker/secrets'));
+// A single file (e.g. shecare-backend/.env.production) is checked as api.env; a folder as the full compose secrets set.
+const single = existsSync(arg) && statSync(arg).isFile();
+const dir = single ? resolve(arg, '..') : arg;
 const problems: string[] = [];
 const ok: string[] = [];
-const files = ['api.env', 'migrate.env', 'postgres.env', 'redis.env'];
+const files = single ? [arg.slice(dir.length + 1)] : ['api.env', 'migrate.env', 'postgres.env', 'redis.env'];
 const env: Record<string, Record<string, string>> = {};
 for (const f of files) {
   const p = resolve(dir, f);
@@ -38,6 +41,7 @@ for (const f of files) {
   env[f] = parse(p);
 }
 
+if (single) env['api.env'] = env[files[0]];
 if (env['api.env']) {
   try {
     loadEnv({ ...env['api.env'], NODE_ENV: 'production' } as NodeJS.ProcessEnv);
@@ -55,7 +59,7 @@ if (env['migrate.env'] && env['postgres.env']) {
   same('postgres.env POSTGRES_USER vs migrate.env user', env['postgres.env'].POSTGRES_USER, user(env['migrate.env'].MIGRATE_DATABASE_URL));
 }
 const roles = resolve(dir, 'db-roles.env');
-if (existsSync(roles) && env['api.env']) same('db-roles.env APP_DB_PASSWORD vs api.env DATABASE_URL password', parse(roles).APP_DB_PASSWORD, pw(env['api.env'].DATABASE_URL));
+if (!single && existsSync(roles) && env['api.env']) same('db-roles.env APP_DB_PASSWORD vs api.env DATABASE_URL password', parse(roles).APP_DB_PASSWORD, pw(env['api.env'].DATABASE_URL));
 
 for (const l of ok) console.warn(`  ✓ ${l}`);
 for (const l of problems) console.warn(`  ✗ ${l}`);
