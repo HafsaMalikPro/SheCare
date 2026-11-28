@@ -1,0 +1,23 @@
+packages:
+  - shecare-shared
+  - shecare-backend
+  - shecare-frontend
+allowBuilds:
+  '@prisma/client': true
+  '@prisma/engines': true
+  prisma: true
+  argon2: true
+  esbuild: true
+  msgpackr-extract: true
+  sharp: true
+  '@scarf/scarf': false
+  unrs-resolver: true
+  turbo: true
+# iCloud syncs ~/Desktop and evicts file contents ("dataless"), so package contents live outside it.
+# Only symlinks remain inside the project tree (see docs/architecture/CURRENT_ARCHITECTURE.md).
+virtualStoreDir: /Users/macbookair/.local/share/shecare-pnpm/virtual-store
+overrides:
+  # GHSA-7589-6fvf-x4pw (high): transitive via prisma and @hookform/resolvers
+  effect: '^3.22.1'
+  # GHSA-ggr8-5vv4-36mx (high): transitive via @prisma/config (CLI config loading); verified with prisma generate/migrate
+  deepmerge-ts: '>=8.0.0'

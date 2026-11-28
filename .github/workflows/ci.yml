@@ -1,0 +1,65 @@
+name: CI
+# Quality gates (§22.4): lint, strict typecheck, unit + integration + security tests, migrations on an empty
+# database with a drift check, dependency audit, builds, and the full-stack E2E journeys.
+on:
+  push: { branches: [main] }
+  pull_request:
+
+permissions: { contents: read }
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: shecare, POSTGRES_PASSWORD: shecare_local_dev, POSTGRES_DB: shecare_app_dev }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U shecare" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      PGPASSWORD: shecare_local_dev
+      SHADOW_DATABASE_URL: postgresql://shecare:shecare_local_dev@localhost:5432/shecare_app_shadow?schema=public
+      DATABASE_URL: postgresql://shecare:shecare_local_dev@localhost:5432/shecare_app_dev?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - name: Use the default pnpm store (the committed virtualStoreDir is a local iCloud workaround)
+        run: sed -i '/^virtualStoreDir:/d' pnpm-workspace.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Create test databases
+        run: |
+          for db in shecare_app_shadow shecare_app_test shecare_app_e2e; do psql -h localhost -U shecare -d postgres -c "CREATE DATABASE $db"; done
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+      - name: Privacy guard (no ad, analytics or session-replay SDKs)
+        run: node --test scripts/check-no-trackers.test.mjs && node scripts/check-no-trackers.mjs
+      - run: pnpm --filter shecare-shared build
+      - run: pnpm --filter shecare-backend exec prisma generate
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - name: Migrations apply to an empty database
+        run: pnpm --filter shecare-backend exec prisma migrate deploy
+      - name: Migration drift check
+        run: pnpm --filter shecare-backend db:check
+      - name: Backend unit, integration and security tests
+        run: pnpm --filter shecare-backend test
+      - name: Shared and frontend unit tests
+        run: pnpm --filter shecare-shared test && pnpm --filter shecare-frontend test
+      - run: pnpm --filter shecare-backend build
+      - run: pnpm --filter shecare-frontend build
+      - name: Dependency audit (critical/high)
+        run: pnpm audit --audit-level high --prod
+      - name: E2E (real API + worker + web)
+        run: |
+          pnpm --filter shecare-frontend exec playwright install --with-deps chromium
+          pnpm --filter shecare-frontend e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: playwright-report, path: shecare-frontend/test-results, retention-days: 7 }

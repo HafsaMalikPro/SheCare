@@ -1,0 +1,24 @@
+{
+  "name": "shecare",
+  "private": true,
+  "version": "0.1.0",
+  "description": "SheCare: women's health and life-stage wellness platform (web + API)",
+  "packageManager": "pnpm@11.17.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test --concurrency=1",
+    "dev:api": "pnpm --filter shecare-backend start:dev",
+    "dev:worker": "pnpm --filter shecare-backend worker:dev",
+    "dev:web": "pnpm --filter shecare-frontend dev",
+    "db:migrate": "pnpm --filter shecare-backend db:migrate",
+    "db:seed": "pnpm --filter shecare-backend db:seed",
+    "test:e2e": "pnpm --filter shecare-frontend test:e2e",
+    "check:icloud": "find shecare-backend/src shecare-backend/prisma shecare-frontend/src shecare-shared/src -type f -flags +dataless 2>/dev/null | wc -l"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.4"
+  }
+}

@@ -1,0 +1,64 @@
+# Production on the Hostinger VPS (§12.2). The web app runs on Vercel. PostgreSQL and Redis are on the private
+# network only; Caddy terminates TLS with a Cloudflare origin certificate and is the only published service.
+# Secrets come from ./secrets/*.env (chmod 600, never committed).
+x-api: &api
+  image: ${SHECARE_API_IMAGE:?set the image tag}
+  env_file: [./secrets/api.env]
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  networks: [private]
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_started }
+
+services:
+  migrate:
+    <<: *api
+    # Schema changes need the owner role; the API/worker run as the restricted shecare_app role (RLS enforced).
+    env_file: [./secrets/api.env, ./secrets/migrate.env]
+    command: ["sh", "-c", "DATABASE_URL=\"$$MIGRATE_DATABASE_URL\" npx prisma migrate deploy"]
+    restart: "no"
+  api:
+    <<: *api
+    # Horizontal scaling: `docker compose up -d --scale api=3` (stateless; sessions in Postgres, limits in Redis).
+    deploy: { replicas: 2 }
+    stop_grace_period: 30s
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  worker:
+    <<: *api
+    command: ["node", "dist.nosync/worker.js"]
+    stop_grace_period: 60s
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  postgres:
+    image: postgres:16-alpine
+    env_file: [./secrets/postgres.env]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [private]
+    restart: unless-stopped
+    healthcheck: { test: ["CMD-SHELL", "pg_isready"], interval: 10s, retries: 10 }
+  redis:
+    image: redis:7-alpine
+    command: ["sh", "-c", "redis-server --appendonly yes --appendfsync everysec --requirepass \"$$REDIS_PASSWORD\""]
+    env_file: [./secrets/redis.env]
+    volumes: [redisdata:/data]
+    networks: [private]
+    restart: unless-stopped
+  clamav:
+    image: clamav/clamav:stable
+    networks: [private]
+    restart: unless-stopped
+  caddy:
+    image: caddy:2-alpine
+    ports: ["443:443"]
+    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, ./secrets/origin-cert:/certs:ro, caddydata:/data]
+    networks: [private]
+    restart: unless-stopped
+    depends_on: [api]
+networks:
+  private: {}
+volumes:
+  pgdata: {}
+  redisdata: {}
+  caddydata: {}

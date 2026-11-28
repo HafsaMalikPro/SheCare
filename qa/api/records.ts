@@ -1,0 +1,56 @@
+/**
+ * Realistic sample data for every generic owner-scoped record resource (25 types, 6 operations each).
+ * `create(i)` gives a valid body (varied by i), `update` a partial change, `invalid` a body the API must reject.
+ */
+import { localDay } from './lib';
+
+export interface RecordCase {
+  type: string;
+  module: string;
+  path: string; // may contain :parentId
+  create: (i: number, ctx: Ctx) => Record<string, unknown>;
+  update: (ctx: Ctx) => Record<string, unknown>;
+  invalid: Record<string, unknown>;
+  /** Field the test reads back after update. */
+  updatedField: string;
+  futureAllowed?: boolean;
+  /** Field holding the record date in create bodies (to test "no future-dated logs"). */
+  dateField?: string;
+}
+export interface Ctx {
+  medicationId?: string;
+  clinicianId?: string;
+  pregnancyId?: string;
+  episodeId?: string;
+}
+
+const d = localDay;
+const pick = <T>(a: T[], i: number) => a[i % a.length];
+
+export const RECORDS: RecordCase[] = [
+  { type: 'spotting', module: 'cycle', path: '/spotting-entries', create: (i) => ({ localDate: d(-12 - i), colour: pick(['pink', 'brown', 'red'], i), notes: 'Light spotting mid-cycle' }), update: () => ({ colour: 'brown' }), invalid: { localDate: '2026-02-30' }, updatedField: 'colour', dateField: 'localDate' },
+  { type: 'mood', module: 'mood', path: '/mood-logs', create: (i) => ({ localDate: d(-i), time: '21:00', mood: 1 + (i % 5), tags: [pick(['calm', 'anxious', 'content', 'stressed', 'tearful'], i)], notes: pick(['Long day at work', 'Good walk with my sister', 'Felt flat after lunch'], i) }), update: () => ({ mood: 4 }), invalid: { localDate: d(0), mood: 9 }, updatedField: 'mood', dateField: 'localDate' },
+  { type: 'sleep', module: 'sleep', path: '/sleep-logs', create: (i) => ({ localDate: d(-i), durationMinutes: 360 + (i % 5) * 25, quality: 1 + (i % 5), bedtime: '23:15', wakeTime: '06:40', awakenings: i % 4, notes: 'Woke with night sweats' }), update: () => ({ quality: 5 }), invalid: { localDate: d(0), durationMinutes: -10 }, updatedField: 'quality', dateField: 'localDate' },
+  { type: 'metric', module: 'metrics', path: '/health-metrics', create: (i) => (i % 2 ? { type: 'blood_pressure', localDate: d(-i * 3), time: '08:10', value: 118 + i, secondaryValue: 76 + (i % 4), unit: 'mmHg' } : { type: 'weight', localDate: d(-i * 3), value: 68.4 - i * 0.1, unit: 'kg' }), update: () => ({ notes: 'Measured after coffee' }), invalid: { type: 'blood_pressure', localDate: d(0), value: 120, unit: 'mmHg' }, updatedField: 'notes', dateField: 'localDate' },
+  { type: 'pcos_journal', module: 'pcos', path: '/pcos/journal', create: (i) => ({ localDate: d(-i * 2), category: pick(['nutrition', 'activity', 'stress', 'skin_hair'], i), title: pick(['Lower-sugar week', 'Strength training', 'Stressful deadline', 'New skincare routine'], i), notes: 'Noting how I felt this week so I can discuss it with Dr. Patel.', tags: ['routine'] }), update: () => ({ title: 'Lower-sugar week (updated)' }), invalid: { localDate: d(0), category: 'diagnosis', notes: '' }, updatedField: 'title', dateField: 'localDate' },
+  { type: 'condition', module: 'pcos', path: '/conditions', create: (i) => ({ name: pick(['PCOS', 'Iron deficiency'], i), status: pick(['clinician_diagnosed', 'under_investigation'], i), sinceYear: 2019 + i, notes: 'Self-reported for my own record' }), update: () => ({ status: 'resolved' }), invalid: { name: '', status: 'confirmed_by_app' }, updatedField: 'status' },
+  { type: 'bbt', module: 'fertility', path: '/fertility/bbt', create: (i) => ({ localDate: d(-i), time: '06:30', temperature: Number((36.3 + (i % 6) * 0.05).toFixed(2)), unit: 'C', disturbed: i % 7 === 0 }), update: () => ({ disturbed: true }), invalid: { localDate: d(0), temperature: 39.5, unit: 'F' }, updatedField: 'disturbed', dateField: 'localDate' },
+  { type: 'lh_test', module: 'fertility', path: '/fertility/lh-tests', create: (i) => ({ localDate: d(-i), time: '14:00', result: pick(['negative', 'faint', 'positive', 'peak'], i), brand: 'Clearblue' }), update: () => ({ result: 'peak' }), invalid: { localDate: d(0), result: 'pregnant' }, updatedField: 'result', dateField: 'localDate' },
+  { type: 'cervical_mucus', module: 'fertility', path: '/fertility/cervical-mucus', create: (i) => ({ localDate: d(-i), type: pick(['sticky', 'creamy', 'watery', 'egg_white'], i) }), update: () => ({ type: 'egg_white' }), invalid: { localDate: d(0), type: 'blue' }, updatedField: 'type', dateField: 'localDate' },
+  { type: 'fertility_log', module: 'fertility', path: '/fertility/logs', create: (i) => ({ localDate: d(-i * 4), kind: pick(['appointment', 'test', 'note'], i), notes: 'Fertility clinic intake call' }), update: () => ({ notes: 'Rescheduled to Friday' }), invalid: { localDate: d(0), kind: 'guaranteed' }, updatedField: 'notes', dateField: 'localDate' },
+  { type: 'pregnancy_event', module: 'pregnancy', path: '/pregnancies/:parentId/events', create: (i) => ({ localDate: d(-20 + i * 5), kind: pick(['scan', 'milestone', 'test'], i), title: pick(['12-week dating scan', 'First kicks felt', 'Glucose test'], i), notes: 'All looked fine according to the midwife' }), update: () => ({ title: 'Dating scan (12 weeks)' }), invalid: { localDate: d(0), kind: 'scan', title: '' }, updatedField: 'title', futureAllowed: true },
+  { type: 'pregnancy_appointment', module: 'pregnancy', path: '/pregnancies/:parentId/appointments', create: (i) => ({ localDate: d(7 + i * 14), time: '10:30', provider: 'Community midwife team', location: 'St Mary’s Hospital', purpose: pick(['Routine check', 'Anomaly scan'], i) }), update: () => ({ purpose: 'Routine check (rescheduled)' }), invalid: { localDate: 'next tuesday' }, updatedField: 'purpose', futureAllowed: true },
+  { type: 'postpartum_journal', module: 'postpartum', path: '/postpartum/logs', create: (i, c) => ({ localDate: d(-i), pregnancyId: c.pregnancyId ?? null, physicalRecovery: 2 + (i % 3), painLevel: 4 - (i % 3), bleeding: pick(['moderate', 'light', 'none'], i), mood: 3, notes: 'Stitches less sore today' }), update: () => ({ painLevel: 1 }), invalid: { localDate: d(0), painLevel: 15 }, updatedField: 'painLevel', dateField: 'localDate' },
+  { type: 'feeding', module: 'postpartum', path: '/postpartum/feeding-logs', create: (i) => ({ localDate: d(-Math.floor(i / 3)), time: pick(['02:10', '06:45', '11:20'], i), method: pick(['breast_left', 'breast_right', 'bottle_expressed'], i), durationMinutes: 15 + (i % 3) * 5, amountMl: i % 3 === 2 ? 90 : null }), update: () => ({ durationMinutes: 22 }), invalid: { localDate: d(0), method: 'spoon' }, updatedField: 'durationMinutes', dateField: 'localDate' },
+  { type: 'pumping', module: 'postpartum', path: '/postpartum/pumping-logs', create: (i) => ({ localDate: d(-i), time: '13:00', side: pick(['both', 'left', 'right'], i), durationMinutes: 20, amountMl: 110 + i * 5 }), update: () => ({ amountMl: 140 }), invalid: { localDate: d(0), side: 'middle' }, updatedField: 'amountMl', dateField: 'localDate' },
+  { type: 'menopause_episode', module: 'menopause', path: '/menopause/symptom-episodes', create: (i) => ({ localDate: d(-Math.floor(i / 3)), time: pick(['03:20', '11:05', '19:40'], i), symptom: pick(['hot_flash', 'night_sweat', 'brain_fog', 'palpitations'], i), severity: 1 + (i % 5), durationMinutes: 4 + (i % 6) }), update: () => ({ severity: 2 }), invalid: { localDate: d(0), symptom: 'hot_flash', severity: 0 }, updatedField: 'severity', dateField: 'localDate' },
+  { type: 'trigger', module: 'menopause', path: '/menopause/triggers', create: (i, c) => ({ localDate: d(-i), time: '11:00', trigger: pick(['caffeine', 'stress', 'heat', 'alcohol'], i), episodeId: i === 0 ? (c.episodeId ?? null) : null, notes: 'Second coffee before the meeting' }), update: () => ({ trigger: 'stress' }), invalid: { localDate: d(0), trigger: 'moon' }, updatedField: 'trigger', dateField: 'localDate' },
+  { type: 'treatment', module: 'menopause', path: '/menopause/treatments', create: (i) => ({ name: pick(['Estradiol gel', 'Cognitive behavioural therapy'], i), kind: pick(['hormone_therapy', 'therapy'], i), startedOn: d(-60 + i * 10), notes: 'Started after GP review' }), update: () => ({ endedOn: d(-1) }), invalid: { name: '', kind: 'patch', startedOn: d(-1) }, updatedField: 'endedOn', futureAllowed: true },
+  { type: 'medication', module: 'medications', path: '/medications', create: (i) => ({ name: pick(['Metformin', 'Vitamin D3', 'Ferrous fumarate'], i), dose: pick(['500 mg', '1000 IU', '210 mg'], i), schedule: pick(['Twice daily with meals', 'Once daily', 'Once daily with orange juice'], i), startedOn: d(-90 + i * 7), reminderTimes: ['08:00'] }), update: () => ({ dose: '750 mg' }), invalid: { name: '', reminderTimes: ['25:00'] }, updatedField: 'dose', futureAllowed: true },
+  { type: 'medication_log', module: 'medications', path: '/medication-logs', create: (i, c) => ({ medicationId: c.medicationId, localDate: d(-i), time: '08:05', status: i % 6 === 5 ? 'skipped' : 'taken' }), update: () => ({ status: 'skipped' }), invalid: { medicationId: 'not-a-uuid', localDate: d(0), status: 'taken' }, updatedField: 'status', dateField: 'localDate' },
+  { type: 'clinician', module: 'appointments', path: '/clinicians', create: (i) => ({ name: pick(['Dr. Anjali Patel', 'Dr. Sarah Lewis'], i), specialty: pick(['Endocrinology', 'General practice'], i), clinic: pick(['Northside Women’s Clinic', 'Riverside Surgery'], i), contact: '020 7946 0000' }), update: () => ({ specialty: 'Reproductive endocrinology' }), invalid: { name: '' }, updatedField: 'specialty' },
+  { type: 'appointment', module: 'appointments', path: '/appointments', create: (i, c) => ({ title: pick(['Endocrinology follow-up', 'Annual GP review', 'Blood test'], i), localDate: d(i % 2 ? -30 + i : 10 + i), time: '09:40', clinicianId: c.clinicianId ?? null, location: 'Northside Women’s Clinic', status: i % 2 ? 'completed' : 'scheduled', questions: 'Ask about cycle variability and ferritin results' }), update: () => ({ status: 'cancelled' }), invalid: { title: 'X', localDate: d(3), status: 'maybe' }, updatedField: 'status', futureAllowed: true },
+  { type: 'hydration', module: 'wellness', path: '/wellness/hydration', create: (i) => ({ localDate: d(-i), amountMl: 250 * (2 + (i % 5)) }), update: () => ({ amountMl: 2000 }), invalid: { localDate: d(0), amountMl: 0 }, updatedField: 'amountMl', dateField: 'localDate' },
+  { type: 'exercise', module: 'wellness', path: '/wellness/exercise', create: (i) => ({ localDate: d(-i), time: '18:30', activity: pick(['Brisk walk', 'Yoga', 'Swimming', 'Strength training'], i), durationMinutes: 30 + (i % 3) * 15, intensity: pick(['light', 'moderate', 'vigorous'], i) }), update: () => ({ durationMinutes: 50 }), invalid: { localDate: d(0), activity: 'Run', durationMinutes: 0 }, updatedField: 'durationMinutes', dateField: 'localDate' },
+  { type: 'nutrition', module: 'wellness', path: '/wellness/nutrition', create: (i) => ({ localDate: d(-Math.floor(i / 2)), meal: pick(['breakfast', 'lunch', 'dinner'], i), description: pick(['Porridge with berries', 'Lentil soup and rye bread', 'Salmon, rice and greens'], i) }), update: () => ({ description: 'Porridge with berries and walnuts' }), invalid: { localDate: d(0), meal: 'brunch', description: '' }, updatedField: 'description', dateField: 'localDate' },
+];

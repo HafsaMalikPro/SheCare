@@ -1,0 +1,1731 @@
+// SheCare data model (PROJECT_DOCUMENTATION.md §15). Conventions:
+// - UUIDv7 primary keys; table names snake_case via @@map; columns camelCase.
+// - Day-level health events: `localDate` (date) + `timezone` (IANA). Timed events also store `occurredAt` (timestamptz).
+// - Every health record has a non-null `ownerUserId` (DI-5) and a `version` for optimistic concurrency.
+// - Confirmed records (PeriodEntry…) and estimates (PredictionRun/CyclePrediction) live in separate tables (DI-1).
+// - JSONB only for flexible metadata (DI-9). Raw-SQL constraints/triggers live in migrations (see migration.sql).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/**
+ * ───────────────────────── identity & sessions ─────────────────────────
+ */
+
+enum UserStatus {
+  active
+  pending_deletion
+  disabled
+}
+
+model User {
+  id                    String     @id @default(uuid(7)) @db.Uuid
+  email                 String     @unique @db.Citext
+  passwordHash          String
+  status                UserStatus @default(active)
+  emailVerifiedAt       DateTime?  @db.Timestamptz
+  ageConfirmedAt        DateTime   @db.Timestamptz
+  termsAcceptedAt       DateTime   @db.Timestamptz
+  onboardingStep        String?
+  onboardingCompletedAt DateTime?  @db.Timestamptz
+  failedLoginCount      Int        @default(0)
+  lockedUntil           DateTime?  @db.Timestamptz
+  passwordChangedAt     DateTime?  @db.Timestamptz
+  createdAt             DateTime   @default(now()) @db.Timestamptz
+  updatedAt             DateTime   @updatedAt @db.Timestamptz
+
+  profile            UserProfile?
+  preference         UserPreference?
+  sessions           AuthSession[]
+  emailVerifications EmailVerification[]
+  passwordResets     PasswordReset[]
+  roles              UserRoleAssignment[]
+  reviewerProfile    ReviewerProfile?
+  goals              UserGoal[]
+  lifeStages         UserLifeStage[]
+  moduleSettings     UserModuleSetting[]
+  consents           ConsentRecord[]
+  exportRequests     DataExportRequest[]
+  deletionRequests   DeletionRequest[]
+
+  periodEntries     PeriodEntry[]
+  flowObservations  FlowObservation[]
+  spottingEntries   SpottingEntry[]
+  predictionRuns    PredictionRun[]
+  cyclePredictions  CyclePrediction[]
+  customSymptoms    UserCustomSymptom[]
+  symptomLogs       SymptomLog[]
+  symptomTemplates  SymptomTemplate[]
+  symptomFavourites SymptomFavourite[]
+  moodLogs          MoodLog[]
+  sleepLogs         SleepLog[]
+  healthMetrics     HealthMetric[]
+
+  conditions          ConditionRecord[]
+  pcosJournal         PCOSJournal[]
+  fertilityProfile    FertilityProfile?
+  fertilityLogs       FertilityLog[]
+  bbtLogs             BBTLog[]
+  lhTests             LHTest[]
+  cervicalMucusLogs   CervicalMucusLog[]
+  pregnancies         Pregnancy[]
+  pregnancyEvents     PregnancyEvent[]
+  pregnancyAppts      PregnancyAppointment[]
+  birthRecords        BirthRecord[]
+  postpartumJournal   PostpartumJournal[]
+  feedingLogs         FeedingLog[]
+  pumpingLogs         PumpingLog[]
+  menopauseProfile    MenopauseProfile?
+  menopauseEpisodes   MenopauseSymptomEpisode[]
+  triggers            TriggerObservation[]
+  treatments          TreatmentRecord[]
+  medications         Medication[]
+  medicationLogs      MedicationLog[]
+  clinicians          ClinicianReference[]
+  appointments        Appointment[]
+  hydrationLogs       HydrationLog[]
+  exerciseLogs        ExerciseLog[]
+  nutritionLogs       NutritionLog[]
+  nutritionPreference NutritionPreference?
+
+  documents       Document[]
+  reports         HealthReport[]
+  insights        Insight[]
+  bookmarks       ArticleBookmark[]
+  conversations   AIConversation[]
+  aiMessages      AIMessage[]
+  aiFeedback      AIFeedback[]
+  notifPreference NotificationPreference?
+  notifCategories NotificationCategorySetting[]
+  notifications   Notification[]
+  deliveries      NotificationDelivery[]
+  subscriptions   Subscription[]
+  entitlements    Entitlement[]
+  payments        PaymentTransaction[]
+  tickets         SupportTicket[]               @relation("TicketOwner")
+  imports         ImportJob[]
+  idempotencyKeys IdempotencyKey[]
+  deletedRecords  DeletedRecord[]
+
+  @@map("users")
+}
+
+model AuthSession {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  userId            String    @db.Uuid
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash         String    @unique
+  /// Previous token stays valid for a short grace window after rotation so concurrent requests do not fail.
+  previousTokenHash String?   @unique
+  previousValidTo   DateTime? @db.Timestamptz
+  deviceLabel       String
+  userAgent         String?
+  ipHash            String?
+  createdAt         DateTime  @default(now()) @db.Timestamptz
+  lastSeenAt        DateTime  @default(now()) @db.Timestamptz
+  rotatedAt         DateTime  @default(now()) @db.Timestamptz
+  idleExpiresAt     DateTime  @db.Timestamptz
+  absoluteExpiresAt DateTime  @db.Timestamptz
+  revokedAt         DateTime? @db.Timestamptz
+  revokedReason     String?
+
+  @@index([userId, revokedAt])
+  @@map("auth_sessions")
+}
+
+model EmailVerification {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email     String    @db.Citext
+  tokenHash String    @unique
+  expiresAt DateTime  @db.Timestamptz
+  usedAt    DateTime? @db.Timestamptz
+  createdAt DateTime  @default(now()) @db.Timestamptz
+
+  @@index([userId])
+  @@map("email_verifications")
+}
+
+model PasswordReset {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime  @db.Timestamptz
+  usedAt    DateTime? @db.Timestamptz
+  createdAt DateTime  @default(now()) @db.Timestamptz
+
+  @@index([userId])
+  @@map("password_resets")
+}
+
+enum AdminRole {
+  support_agent
+  content_editor
+  clinical_reviewer
+  privacy_officer
+  super_admin
+}
+
+/// Admin identity = User + role assignments (G-05). Permissions are mapped in code (shecare-shared ROLE_PERMISSIONS).
+model UserRoleAssignment {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  userId      String    @db.Uuid
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        AdminRole
+  grantedById String?   @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+
+  @@unique([userId, role])
+  @@map("user_role_assignments")
+}
+
+model ReviewerProfile {
+  userId      String   @id @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName String
+  credentials String
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  @@map("reviewer_profiles")
+}
+
+/**
+ * ───────────────────────── profile, goals, life stages ─────────────────────────
+ */
+
+model UserProfile {
+  userId      String   @id @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName String?
+  country     String?
+  language    String   @default("en")
+  locale      String   @default("en-GB")
+  timezone    String   @default("UTC")
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  @@map("user_profiles")
+}
+
+model UserPreference {
+  userId              String   @id @db.Uuid
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  temperatureUnit     String   @default("C")
+  weightUnit          String   @default("kg")
+  theme               String   @default("system")
+  typicalCycleLength  Int?
+  typicalPeriodLength Int?
+  showEstimates       Boolean  @default(true)
+  /// Education topics hidden from this member's library and dashboard (HIDEABLE_CONTENT_TOPICS).
+  hiddenContentTopics String[] @default([])
+  updatedAt           DateTime @updatedAt @db.Timestamptz
+
+  @@map("user_preferences")
+}
+
+model UserGoal {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goal      String
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@unique([userId, goal])
+  @@map("user_goals")
+}
+
+/// Append-only history of selected life stages (FR-ONB-06, DI-4). Current = endedAt IS NULL.
+model UserLifeStage {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stage     String
+  startedAt DateTime  @default(now()) @db.Timestamptz
+  endedAt   DateTime? @db.Timestamptz
+
+  @@index([userId, endedAt])
+  @@map("user_life_stages")
+}
+
+model UserModuleSetting {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  module    String
+  enabled   Boolean
+  updatedAt DateTime @updatedAt @db.Timestamptz
+
+  @@unique([userId, module])
+  @@map("user_module_settings")
+}
+
+/**
+ * ───────────────────────── consent & privacy ─────────────────────────
+ */
+
+model ConsentVersion {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  purpose     String
+  version     Int
+  title       String
+  description String
+  effectiveAt DateTime        @default(now()) @db.Timestamptz
+  records     ConsentRecord[]
+
+  @@unique([purpose, version])
+  @@map("consent_versions")
+}
+
+/// Append-only consent ledger (FR-PRIV-01). Current state = latest row per purpose.
+model ConsentRecord {
+  id               String         @id @default(uuid(7)) @db.Uuid
+  userId           String         @db.Uuid
+  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  consentVersionId String         @db.Uuid
+  consentVersion   ConsentVersion @relation(fields: [consentVersionId], references: [id])
+  purpose          String
+  granted          Boolean
+  source           String         @default("privacy_center")
+  ipHash           String?
+  userAgent        String?
+  recordedAt       DateTime       @default(now()) @db.Timestamptz
+
+  @@index([userId, purpose, recordedAt])
+  @@map("consent_records")
+}
+
+enum ExportStatus {
+  requested
+  processing
+  ready
+  downloaded
+  expired
+  failed
+}
+
+model DataExportRequest {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  userId      String       @db.Uuid
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status      ExportStatus @default(requested)
+  objectKey   String?
+  sizeBytes   Int?
+  attempts    Int          @default(0)
+  error       String?
+  requestedAt DateTime     @default(now()) @db.Timestamptz
+  completedAt DateTime?    @db.Timestamptz
+  expiresAt   DateTime?    @db.Timestamptz
+
+  @@index([userId, requestedAt])
+  @@map("data_export_requests")
+}
+
+enum DeletionStatus {
+  confirmed
+  purging
+  completed
+  cancelled
+  failed
+}
+
+/// Survives the purge with userId = NULL and a one-way subject reference, as the auditable completion record (FR-PRIV-04).
+model DeletionRequest {
+  id               String         @id @default(uuid(7)) @db.Uuid
+  userId           String?        @db.Uuid
+  user             User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  subjectRef       String
+  status           DeletionStatus @default(confirmed)
+  requestedAt      DateTime       @default(now()) @db.Timestamptz
+  scheduledPurgeAt DateTime       @db.Timestamptz
+  completedAt      DateTime?      @db.Timestamptz
+  cancelledAt      DateTime?      @db.Timestamptz
+  completionRecord Json?
+  error            String?
+
+  @@index([status, scheduledPurgeAt])
+  @@map("deletion_requests")
+}
+
+/// Every staff read of a user's data (FR-PRIV-08). Shown to the user in the Privacy Control Center.
+model DataAccessEvent {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  subjectUserId String   @db.Uuid
+  actorUserId   String?  @db.Uuid
+  actorRole     String
+  reason        String
+  resourceType  String
+  resourceId    String?
+  createdAt     DateTime @default(now()) @db.Timestamptz
+
+  @@index([subjectUserId, createdAt])
+  @@map("data_access_events")
+}
+
+/**
+ * ───────────────────────── cycle ─────────────────────────
+ */
+
+enum PeriodSource {
+  manual
+  import
+  from_estimate_prompt
+}
+
+/// Confirmed periods only (DI-1). Overlaps prevented by an exclusion constraint; prediction writes blocked by a trigger.
+model PeriodEntry {
+  id               String               @id @default(uuid(7)) @db.Uuid
+  ownerUserId      String               @db.Uuid
+  owner            User                 @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  startDate        DateTime             @db.Date
+  endDate          DateTime?            @db.Date
+  timezone         String
+  source           PeriodSource         @default(manual)
+  notes            String?
+  importJobId      String?              @db.Uuid
+  version          Int                  @default(1)
+  createdAt        DateTime             @default(now()) @db.Timestamptz
+  updatedAt        DateTime             @updatedAt @db.Timestamptz
+  flows            FlowObservation[]
+  predictionInputs PredictionRunInput[]
+
+  @@index([ownerUserId, startDate])
+  @@map("period_entries")
+}
+
+model FlowObservation {
+  id            String      @id @default(uuid(7)) @db.Uuid
+  ownerUserId   String      @db.Uuid
+  owner         User        @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  periodEntryId String      @db.Uuid
+  periodEntry   PeriodEntry @relation(fields: [periodEntryId], references: [id], onDelete: Cascade)
+  localDate     DateTime    @db.Date
+  flow          String
+  createdAt     DateTime    @default(now()) @db.Timestamptz
+  updatedAt     DateTime    @updatedAt @db.Timestamptz
+
+  @@unique([periodEntryId, localDate])
+  @@index([ownerUserId, localDate])
+  @@map("flow_observations")
+}
+
+model SpottingEntry {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  ownerUserId String   @db.Uuid
+  owner       User     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate   DateTime @db.Date
+  timezone    String
+  colour      String?
+  notes       String?
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("spotting_entries")
+}
+
+enum Sufficiency {
+  sufficient
+  limited
+  insufficient
+}
+
+/// Versioned estimate run (FR-PRED-02). Never referenced by confirmed records.
+model PredictionRun {
+  id              String               @id @default(uuid(7)) @db.Uuid
+  ownerUserId     String               @db.Uuid
+  owner           User                 @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  methodVersion   String
+  calculatedAt    DateTime             @default(now()) @db.Timestamptz
+  inputsHash      String
+  sufficiency     Sufficiency
+  trigger         String
+  uncertaintyMeta Json
+  explanation     Json
+  inputs          PredictionRunInput[]
+  predictions     CyclePrediction[]
+
+  @@unique([ownerUserId, methodVersion, inputsHash])
+  @@index([ownerUserId, calculatedAt])
+  @@map("prediction_runs")
+}
+
+/// Read-only input references (snapshot of the start date in case the entry is later corrected or deleted).
+model PredictionRunInput {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  predictionRunId String        @db.Uuid
+  predictionRun   PredictionRun @relation(fields: [predictionRunId], references: [id], onDelete: Cascade)
+  periodEntryId   String?       @db.Uuid
+  periodEntry     PeriodEntry?  @relation(fields: [periodEntryId], references: [id], onDelete: SetNull)
+  startDate       DateTime      @db.Date
+
+  @@index([predictionRunId])
+  @@map("prediction_run_inputs")
+}
+
+model CyclePrediction {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  predictionRunId String        @db.Uuid
+  predictionRun   PredictionRun @relation(fields: [predictionRunId], references: [id], onDelete: Cascade)
+  ownerUserId     String        @db.Uuid
+  owner           User          @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  kind            String
+  rangeStart      DateTime      @db.Date
+  rangeEnd        DateTime      @db.Date
+  mostLikely      DateTime?     @db.Date
+  confidence      String
+
+  @@index([ownerUserId, rangeStart])
+  @@map("cycle_predictions")
+}
+
+/**
+ * ───────────────────────── symptoms, mood, sleep, metrics ─────────────────────────
+ */
+
+model SymptomDefinition {
+  id            String                @id @default(uuid(7)) @db.Uuid
+  code          String                @unique
+  name          String
+  category      String
+  sortOrder     Int                   @default(0)
+  active        Boolean               @default(true)
+  logs          SymptomLog[]
+  templateItems SymptomTemplateItem[]
+  favourites    SymptomFavourite[]
+
+  @@map("symptom_definitions")
+}
+
+model UserCustomSymptom {
+  id            String                @id @default(uuid(7)) @db.Uuid
+  ownerUserId   String                @db.Uuid
+  owner         User                  @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  name          String
+  category      String                @default("other")
+  archivedAt    DateTime?             @db.Timestamptz
+  createdAt     DateTime              @default(now()) @db.Timestamptz
+  updatedAt     DateTime              @updatedAt @db.Timestamptz
+  logs          SymptomLog[]
+  templateItems SymptomTemplateItem[]
+  favourites    SymptomFavourite[]
+
+  @@unique([ownerUserId, name])
+  @@map("user_custom_symptoms")
+}
+
+/// Exactly one of symptomDefinitionId / customSymptomId (CHECK constraint in migration).
+model SymptomLog {
+  id                  String             @id @default(uuid(7)) @db.Uuid
+  ownerUserId         String             @db.Uuid
+  owner               User               @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  symptomDefinitionId String?            @db.Uuid
+  symptomDefinition   SymptomDefinition? @relation(fields: [symptomDefinitionId], references: [id])
+  customSymptomId     String?            @db.Uuid
+  customSymptom       UserCustomSymptom? @relation(fields: [customSymptomId], references: [id], onDelete: Cascade)
+  localDate           DateTime           @db.Date
+  occurredAt          DateTime?          @db.Timestamptz
+  timezone            String
+  severity            Int?               @db.SmallInt
+  notes               String?
+  tags                String[]           @default([])
+  batchId             String?            @db.Uuid
+  importJobId         String?            @db.Uuid
+  version             Int                @default(1)
+  createdAt           DateTime           @default(now()) @db.Timestamptz
+  updatedAt           DateTime           @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("symptom_logs")
+}
+
+model SymptomTemplate {
+  id          String                @id @default(uuid(7)) @db.Uuid
+  ownerUserId String                @db.Uuid
+  owner       User                  @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  name        String
+  createdAt   DateTime              @default(now()) @db.Timestamptz
+  updatedAt   DateTime              @updatedAt @db.Timestamptz
+  items       SymptomTemplateItem[]
+
+  @@unique([ownerUserId, name])
+  @@map("symptom_templates")
+}
+
+model SymptomTemplateItem {
+  id                  String             @id @default(uuid(7)) @db.Uuid
+  templateId          String             @db.Uuid
+  template            SymptomTemplate    @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  symptomDefinitionId String?            @db.Uuid
+  symptomDefinition   SymptomDefinition? @relation(fields: [symptomDefinitionId], references: [id])
+  customSymptomId     String?            @db.Uuid
+  customSymptom       UserCustomSymptom? @relation(fields: [customSymptomId], references: [id], onDelete: Cascade)
+
+  @@map("symptom_template_items")
+}
+
+model SymptomFavourite {
+  id                  String             @id @default(uuid(7)) @db.Uuid
+  ownerUserId         String             @db.Uuid
+  owner               User               @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  symptomDefinitionId String?            @db.Uuid
+  symptomDefinition   SymptomDefinition? @relation(fields: [symptomDefinitionId], references: [id])
+  customSymptomId     String?            @db.Uuid
+  customSymptom       UserCustomSymptom? @relation(fields: [customSymptomId], references: [id], onDelete: Cascade)
+  createdAt           DateTime           @default(now()) @db.Timestamptz
+
+  @@unique([ownerUserId, symptomDefinitionId])
+  @@unique([ownerUserId, customSymptomId])
+  @@map("symptom_favourites")
+}
+
+model MoodLog {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId String    @db.Uuid
+  owner       User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate   DateTime  @db.Date
+  occurredAt  DateTime? @db.Timestamptz
+  timezone    String
+  mood        Int       @db.SmallInt
+  tags        String[]  @default([])
+  notes       String?
+  version     Int       @default(1)
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("mood_logs")
+}
+
+model SleepLog {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  ownerUserId     String   @db.Uuid
+  owner           User     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate       DateTime @db.Date
+  timezone        String
+  durationMinutes Int
+  quality         Int?     @db.SmallInt
+  bedtime         String?
+  wakeTime        String?
+  awakenings      Int?
+  notes           String?
+  version         Int      @default(1)
+  createdAt       DateTime @default(now()) @db.Timestamptz
+  updatedAt       DateTime @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("sleep_logs")
+}
+
+model HealthMetric {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId    String    @db.Uuid
+  owner          User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  type           String
+  localDate      DateTime  @db.Date
+  occurredAt     DateTime? @db.Timestamptz
+  timezone       String
+  value          Decimal   @db.Decimal(8, 2)
+  secondaryValue Decimal?  @db.Decimal(8, 2)
+  unit           String
+  notes          String?
+  version        Int       @default(1)
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("health_metrics")
+}
+
+/**
+ * ───────────────────────── PCOS & fertility ─────────────────────────
+ */
+
+/// Self-reported condition context (FR-PCOS-02). Never inferred and never a diagnosis.
+model ConditionRecord {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  ownerUserId String   @db.Uuid
+  owner       User     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  name        String
+  status      String
+  sinceYear   Int?
+  notes       String?
+  localDate   DateTime @db.Date
+  timezone    String
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("condition_records")
+}
+
+model PCOSJournal {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  ownerUserId String   @db.Uuid
+  owner       User     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate   DateTime @db.Date
+  timezone    String
+  category    String
+  title       String?
+  notes       String
+  tags        String[] @default([])
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("pcos_journal")
+}
+
+model FertilityProfile {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId String    @unique @db.Uuid
+  owner       User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  status      String
+  startedOn   DateTime? @db.Date
+  notes       String?
+  version     Int       @default(1)
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @db.Timestamptz
+
+  @@map("fertility_profiles")
+}
+
+model FertilityLog {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  ownerUserId String   @db.Uuid
+  owner       User     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate   DateTime @db.Date
+  timezone    String
+  kind        String
+  notes       String?
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("fertility_logs")
+}
+
+model BBTLog {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId String    @db.Uuid
+  owner       User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate   DateTime  @db.Date
+  occurredAt  DateTime? @db.Timestamptz
+  timezone    String
+  temperature Decimal   @db.Decimal(5, 2)
+  unit        String
+  disturbed   Boolean   @default(false)
+  notes       String?
+  version     Int       @default(1)
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("bbt_logs")
+}
+
+model LHTest {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId String    @db.Uuid
+  owner       User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate   DateTime  @db.Date
+  occurredAt  DateTime? @db.Timestamptz
+  timezone    String
+  result      String
+  brand       String?
+  notes       String?
+  version     Int       @default(1)
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("lh_tests")
+}
+
+model CervicalMucusLog {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  ownerUserId String   @db.Uuid
+  owner       User     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate   DateTime @db.Date
+  timezone    String
+  type        String
+  notes       String?
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("cervical_mucus_logs")
+}
+
+/**
+ * ───────────────────────── pregnancy & postpartum ─────────────────────────
+ */
+
+/// Each pregnancy is its own episode; many per user (DI-3). Ending an episode erases nothing (FR-PREG-04).
+model Pregnancy {
+  id               String                 @id @default(uuid(7)) @db.Uuid
+  ownerUserId      String                 @db.Uuid
+  owner            User                   @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  label            String?
+  startedOn        DateTime?              @db.Date
+  startBasis       String?
+  estimatedDueDate DateTime?              @db.Date
+  status           String                 @default("active")
+  endedOn          DateTime?              @db.Date
+  notes            String?
+  timezone         String
+  version          Int                    @default(1)
+  createdAt        DateTime               @default(now()) @db.Timestamptz
+  updatedAt        DateTime               @updatedAt @db.Timestamptz
+  events           PregnancyEvent[]
+  appointments     PregnancyAppointment[]
+  birthRecord      BirthRecord?
+  postpartum       PostpartumJournal[]
+
+  @@index([ownerUserId, createdAt])
+  @@map("pregnancies")
+}
+
+model PregnancyEvent {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId String    @db.Uuid
+  owner       User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  pregnancyId String    @db.Uuid
+  pregnancy   Pregnancy @relation(fields: [pregnancyId], references: [id], onDelete: Cascade)
+  localDate   DateTime  @db.Date
+  timezone    String
+  kind        String
+  title       String
+  notes       String?
+  version     Int       @default(1)
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("pregnancy_events")
+}
+
+model PregnancyAppointment {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId String    @db.Uuid
+  owner       User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  pregnancyId String    @db.Uuid
+  pregnancy   Pregnancy @relation(fields: [pregnancyId], references: [id], onDelete: Cascade)
+  localDate   DateTime  @db.Date
+  occurredAt  DateTime? @db.Timestamptz
+  timezone    String
+  provider    String?
+  location    String?
+  purpose     String?
+  notes       String?
+  version     Int       @default(1)
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("pregnancy_appointments")
+}
+
+/// Recorded only by the user (FR-PREG-03). Notes encrypted at application level (G-11).
+model BirthRecord {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId  String    @db.Uuid
+  owner        User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  pregnancyId  String    @unique @db.Uuid
+  pregnancy    Pregnancy @relation(fields: [pregnancyId], references: [id], onDelete: Cascade)
+  localDate    DateTime? @db.Date
+  deliveryType String?
+  notes        String?
+  timezone     String
+  version      Int       @default(1)
+  createdAt    DateTime  @default(now()) @db.Timestamptz
+  updatedAt    DateTime  @updatedAt @db.Timestamptz
+
+  @@map("birth_records")
+}
+
+model PostpartumJournal {
+  id               String     @id @default(uuid(7)) @db.Uuid
+  ownerUserId      String     @db.Uuid
+  owner            User       @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  pregnancyId      String?    @db.Uuid
+  pregnancy        Pregnancy? @relation(fields: [pregnancyId], references: [id], onDelete: SetNull)
+  localDate        DateTime   @db.Date
+  timezone         String
+  physicalRecovery Int?       @db.SmallInt
+  painLevel        Int?       @db.SmallInt
+  bleeding         String?
+  mood             Int?       @db.SmallInt
+  notes            String?
+  version          Int        @default(1)
+  createdAt        DateTime   @default(now()) @db.Timestamptz
+  updatedAt        DateTime   @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("postpartum_journal")
+}
+
+model FeedingLog {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId     String    @db.Uuid
+  owner           User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate       DateTime  @db.Date
+  occurredAt      DateTime? @db.Timestamptz
+  timezone        String
+  method          String
+  durationMinutes Int?
+  amountMl        Int?
+  notes           String?
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now()) @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("feeding_logs")
+}
+
+model PumpingLog {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId     String    @db.Uuid
+  owner           User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate       DateTime  @db.Date
+  occurredAt      DateTime? @db.Timestamptz
+  timezone        String
+  side            String
+  durationMinutes Int?
+  amountMl        Int?
+  notes           String?
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now()) @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("pumping_logs")
+}
+
+/**
+ * ───────────────────────── menopause ─────────────────────────
+ */
+
+model MenopauseProfile {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId    String    @unique @db.Uuid
+  owner          User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  stage          String
+  lastPeriodDate DateTime? @db.Date
+  notes          String?
+  version        Int       @default(1)
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @db.Timestamptz
+
+  @@map("menopause_profiles")
+}
+
+model MenopauseSymptomEpisode {
+  id              String               @id @default(uuid(7)) @db.Uuid
+  ownerUserId     String               @db.Uuid
+  owner           User                 @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate       DateTime             @db.Date
+  occurredAt      DateTime?            @db.Timestamptz
+  timezone        String
+  symptom         String
+  severity        Int                  @db.SmallInt
+  durationMinutes Int?
+  notes           String?
+  version         Int                  @default(1)
+  createdAt       DateTime             @default(now()) @db.Timestamptz
+  updatedAt       DateTime             @updatedAt @db.Timestamptz
+  triggers        TriggerObservation[]
+
+  @@index([ownerUserId, localDate])
+  @@map("menopause_symptom_episodes")
+}
+
+model TriggerObservation {
+  id          String                   @id @default(uuid(7)) @db.Uuid
+  ownerUserId String                   @db.Uuid
+  owner       User                     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  episodeId   String?                  @db.Uuid
+  episode     MenopauseSymptomEpisode? @relation(fields: [episodeId], references: [id], onDelete: SetNull)
+  localDate   DateTime                 @db.Date
+  occurredAt  DateTime?                @db.Timestamptz
+  timezone    String
+  trigger     String
+  notes       String?
+  version     Int                      @default(1)
+  createdAt   DateTime                 @default(now()) @db.Timestamptz
+  updatedAt   DateTime                 @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("trigger_observations")
+}
+
+model TreatmentRecord {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId String    @db.Uuid
+  owner       User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  name        String
+  kind        String
+  localDate   DateTime  @db.Date
+  endedOn     DateTime? @db.Date
+  timezone    String
+  notes       String?
+  version     Int       @default(1)
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("treatment_records")
+}
+
+/**
+ * ───────────────────────── care management ─────────────────────────
+ */
+
+model Medication {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  ownerUserId   String          @db.Uuid
+  owner         User            @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  name          String
+  dose          String?
+  schedule      String?
+  localDate     DateTime        @db.Date
+  endedOn       DateTime?       @db.Date
+  reminderTimes String[]        @default([])
+  timezone      String
+  notes         String?
+  version       Int             @default(1)
+  createdAt     DateTime        @default(now()) @db.Timestamptz
+  updatedAt     DateTime        @updatedAt @db.Timestamptz
+  logs          MedicationLog[]
+
+  @@index([ownerUserId, localDate])
+  @@map("medications")
+}
+
+model MedicationLog {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  ownerUserId  String     @db.Uuid
+  owner        User       @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  medicationId String     @db.Uuid
+  medication   Medication @relation(fields: [medicationId], references: [id], onDelete: Cascade)
+  localDate    DateTime   @db.Date
+  occurredAt   DateTime?  @db.Timestamptz
+  timezone     String
+  status       String
+  notes        String?
+  version      Int        @default(1)
+  createdAt    DateTime   @default(now()) @db.Timestamptz
+  updatedAt    DateTime   @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("medication_logs")
+}
+
+model ClinicianReference {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  ownerUserId  String        @db.Uuid
+  owner        User          @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  name         String
+  specialty    String?
+  clinic       String?
+  contact      String?
+  notes        String?
+  version      Int           @default(1)
+  createdAt    DateTime      @default(now()) @db.Timestamptz
+  updatedAt    DateTime      @updatedAt @db.Timestamptz
+  appointments Appointment[]
+
+  @@index([ownerUserId])
+  @@map("clinician_references")
+}
+
+model Appointment {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  ownerUserId String              @db.Uuid
+  owner       User                @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  clinicianId String?             @db.Uuid
+  clinician   ClinicianReference? @relation(fields: [clinicianId], references: [id], onDelete: SetNull)
+  title       String
+  localDate   DateTime            @db.Date
+  occurredAt  DateTime?           @db.Timestamptz
+  timezone    String
+  location    String?
+  status      String              @default("scheduled")
+  reminder    Boolean             @default(false)
+  questions   String?
+  notes       String?
+  version     Int                 @default(1)
+  createdAt   DateTime            @default(now()) @db.Timestamptz
+  updatedAt   DateTime            @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("appointments")
+}
+
+/**
+ * ───────────────────────── wellness (P2) ─────────────────────────
+ */
+
+model HydrationLog {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  ownerUserId String   @db.Uuid
+  owner       User     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate   DateTime @db.Date
+  timezone    String
+  amountMl    Int
+  notes       String?
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("hydration_logs")
+}
+
+model ExerciseLog {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId     String    @db.Uuid
+  owner           User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate       DateTime  @db.Date
+  occurredAt      DateTime? @db.Timestamptz
+  timezone        String
+  activity        String
+  durationMinutes Int
+  intensity       String?
+  notes           String?
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now()) @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("exercise_logs")
+}
+
+model NutritionLog {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  ownerUserId String   @db.Uuid
+  owner       User     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  localDate   DateTime @db.Date
+  timezone    String
+  meal        String
+  description String
+  notes       String?
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  @@index([ownerUserId, localDate])
+  @@map("nutrition_logs")
+}
+
+model NutritionPreference {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  ownerUserId    String   @unique @db.Uuid
+  owner          User     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  dietaryPattern String?
+  allergies      String[] @default([])
+  notes          String?
+  version        Int      @default(1)
+  createdAt      DateTime @default(now()) @db.Timestamptz
+  updatedAt      DateTime @updatedAt @db.Timestamptz
+
+  @@map("nutrition_preferences")
+}
+
+/**
+ * ───────────────────────── documents & reports ─────────────────────────
+ */
+
+enum DocumentStatus {
+  pending_upload
+  pending_scan
+  available
+  rejected
+}
+
+/// Stores the private object key, never a URL (DI-8).
+model Document {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  ownerUserId     String              @db.Uuid
+  owner           User                @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  fileName        String
+  mimeType        String
+  sizeBytes       Int
+  objectKey       String              @unique
+  category        String              @default("other")
+  notes           String?
+  status          DocumentStatus      @default(pending_upload)
+  sha256          String?
+  scanEngine      String?
+  rejectionReason String?
+  createdAt       DateTime            @default(now()) @db.Timestamptz
+  updatedAt       DateTime            @updatedAt @db.Timestamptz
+  accessLogs      DocumentAccessLog[]
+
+  @@index([ownerUserId, createdAt])
+  @@map("documents")
+}
+
+model DocumentAccessLog {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  documentId  String   @db.Uuid
+  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  ownerUserId String   @db.Uuid
+  actorUserId String   @db.Uuid
+  action      String
+  createdAt   DateTime @default(now()) @db.Timestamptz
+
+  @@index([documentId])
+  @@map("document_access_logs")
+}
+
+enum ReportStatus {
+  queued
+  processing
+  ready
+  failed
+  expired
+}
+
+/// HealthReport + its generation job state (ReportJob folded in: one row per request, BullMQ job id = report id).
+model HealthReport {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  ownerUserId  String       @db.Uuid
+  owner        User         @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  fromDate     DateTime     @db.Date
+  toDate       DateTime     @db.Date
+  categories   String[]
+  format       String
+  template     String       @default("basic")
+  includeNotes Boolean      @default(true)
+  timezone     String
+  status       ReportStatus @default(queued)
+  objectKey    String?
+  sizeBytes    Int?
+  contentHash  String?
+  attempts     Int          @default(0)
+  error        String?
+  createdAt    DateTime     @default(now()) @db.Timestamptz
+  completedAt  DateTime?    @db.Timestamptz
+  expiresAt    DateTime?    @db.Timestamptz
+
+  @@index([ownerUserId, createdAt])
+  @@map("health_reports")
+}
+
+model Insight {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  ownerUserId String            @db.Uuid
+  owner       User              @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  kind        String
+  title       String
+  body        String
+  sampleSize  Int
+  fromDate    DateTime?         @db.Date
+  toDate      DateTime?         @db.Date
+  caveats     String[]
+  premium     Boolean           @default(false)
+  computedAt  DateTime          @default(now()) @db.Timestamptz
+  evidence    InsightEvidence[]
+
+  @@unique([ownerUserId, kind])
+  @@map("insights")
+}
+
+model InsightEvidence {
+  id           String  @id @default(uuid(7)) @db.Uuid
+  insightId    String  @db.Uuid
+  insight      Insight @relation(fields: [insightId], references: [id], onDelete: Cascade)
+  resourceType String
+  resourceId   String  @db.Uuid
+
+  @@index([insightId])
+  @@map("insight_evidence")
+}
+
+/**
+ * ───────────────────────── content ─────────────────────────
+ */
+
+model ArticleCategory {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  slug        String    @unique
+  name        String
+  description String?
+  sortOrder   Int       @default(0)
+  articles    Article[]
+
+  @@map("article_categories")
+}
+
+enum ArticleStatus {
+  draft
+  in_review
+  approved
+  published
+  re_review_due
+  archived
+}
+
+model Article {
+  id                 String            @id @default(uuid(7)) @db.Uuid
+  slug               String            @unique
+  kind               String            @default("article")
+  locale             String            @default("en")
+  categoryId         String            @db.Uuid
+  category           ArticleCategory   @relation(fields: [categoryId], references: [id])
+  status             ArticleStatus     @default(draft)
+  publishedVersionId String?           @unique @db.Uuid
+  publishedVersion   ContentVersion?   @relation("PublishedVersion", fields: [publishedVersionId], references: [id])
+  createdById        String            @db.Uuid
+  createdAt          DateTime          @default(now()) @db.Timestamptz
+  updatedAt          DateTime          @updatedAt @db.Timestamptz
+  versions           ContentVersion[]  @relation("ArticleVersions")
+  bookmarks          ArticleBookmark[]
+
+  @@map("articles")
+}
+
+enum VersionStatus {
+  draft
+  in_review
+  changes_requested
+  approved
+  published
+  superseded
+}
+
+/// Published versions are immutable (FR-CONT-04, enforced by a trigger).
+model ContentVersion {
+  id                  String                 @id @default(uuid(7)) @db.Uuid
+  articleId           String                 @db.Uuid
+  article             Article                @relation("ArticleVersions", fields: [articleId], references: [id], onDelete: Cascade)
+  versionNumber       Int
+  title               String
+  summary             String
+  body                String
+  locale              String                 @default("en")
+  status              VersionStatus          @default(draft)
+  authorId            String                 @db.Uuid
+  submittedAt         DateTime?              @db.Timestamptz
+  approvedAt          DateTime?              @db.Timestamptz
+  approvedById        String?                @db.Uuid
+  reviewerName        String?
+  reviewerCredentials String?
+  publishedAt         DateTime?              @db.Timestamptz
+  reviewIntervalDays  Int                    @default(365)
+  reviewDueAt         DateTime?              @db.Timestamptz
+  createdAt           DateTime               @default(now()) @db.Timestamptz
+  updatedAt           DateTime               @updatedAt @db.Timestamptz
+  reviews             ContentReview[]
+  sources             ContentVersionSource[]
+  publishedFor        Article?               @relation("PublishedVersion")
+
+  @@unique([articleId, versionNumber])
+  @@map("content_versions")
+}
+
+model MedicalSource {
+  id          String                 @id @default(uuid(7)) @db.Uuid
+  title       String
+  publisher   String
+  url         String
+  publishedOn DateTime?              @db.Date
+  createdAt   DateTime               @default(now()) @db.Timestamptz
+  versions    ContentVersionSource[]
+
+  @@unique([url])
+  @@map("medical_sources")
+}
+
+model ContentVersionSource {
+  versionId String         @db.Uuid
+  version   ContentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  sourceId  String         @db.Uuid
+  source    MedicalSource  @relation(fields: [sourceId], references: [id])
+
+  @@id([versionId, sourceId])
+  @@map("content_version_sources")
+}
+
+model ContentReview {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  versionId   String         @db.Uuid
+  version     ContentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  reviewerId  String         @db.Uuid
+  decision    String
+  comments    String?
+  credentials String
+  reviewedAt  DateTime       @default(now()) @db.Timestamptz
+
+  @@index([versionId])
+  @@map("content_reviews")
+}
+
+model ArticleBookmark {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  articleId String   @db.Uuid
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@unique([userId, articleId])
+  @@map("article_bookmarks")
+}
+
+/**
+ * ───────────────────────── AI assistant (Phase 5, flag off) ─────────────────────────
+ */
+
+model AIPromptVersion {
+  id           String      @id @default(uuid(7)) @db.Uuid
+  version      Int         @unique
+  systemPrompt String
+  notes        String?
+  active       Boolean     @default(false)
+  createdById  String?     @db.Uuid
+  createdAt    DateTime    @default(now()) @db.Timestamptz
+  messages     AIMessage[]
+
+  @@map("ai_prompt_versions")
+}
+
+model AIConversation {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  ownerUserId String      @db.Uuid
+  owner       User        @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  title       String?
+  createdAt   DateTime    @default(now()) @db.Timestamptz
+  updatedAt   DateTime    @updatedAt @db.Timestamptz
+  messages    AIMessage[]
+
+  @@index([ownerUserId, updatedAt])
+  @@map("ai_conversations")
+}
+
+/// Content encrypted at application level (G-11).
+model AIMessage {
+  id              String           @id @default(uuid(7)) @db.Uuid
+  conversationId  String           @db.Uuid
+  conversation    AIConversation   @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  ownerUserId     String           @db.Uuid
+  owner           User             @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  role            String
+  content         String
+  promptVersionId String?          @db.Uuid
+  promptVersion   AIPromptVersion? @relation(fields: [promptVersionId], references: [id])
+  citations       Json             @default("[]")
+  refused         Boolean          @default(false)
+  safetyFlags     String[]         @default([])
+  provider        String?
+  createdAt       DateTime         @default(now()) @db.Timestamptz
+  feedback        AIFeedback[]
+
+  @@index([conversationId, createdAt])
+  @@map("ai_messages")
+}
+
+model AIFeedback {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  messageId   String    @db.Uuid
+  message     AIMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  ownerUserId String    @db.Uuid
+  owner       User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  rating      String
+  comment     String?
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+
+  @@unique([messageId, ownerUserId])
+  @@map("ai_feedback")
+}
+
+/**
+ * ───────────────────────── notifications ─────────────────────────
+ */
+
+model NotificationPreference {
+  userId          String   @id @db.Uuid
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emailEnabled    Boolean  @default(true)
+  inAppEnabled    Boolean  @default(true)
+  pauseAll        Boolean  @default(false)
+  quietHoursStart String?  @default("22:00")
+  quietHoursEnd   String?  @default("08:00")
+  maxPerDay       Int      @default(2)
+  updatedAt       DateTime @updatedAt @db.Timestamptz
+
+  @@map("notification_preferences")
+}
+
+model NotificationCategorySetting {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  userId   String  @db.Uuid
+  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category String
+  email    Boolean
+  inApp    Boolean
+
+  @@unique([userId, category])
+  @@map("notification_category_settings")
+}
+
+model Notification {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category  String
+  title     String
+  body      String
+  link      String?
+  dedupKey  String    @unique
+  readAt    DateTime? @db.Timestamptz
+  createdAt DateTime  @default(now()) @db.Timestamptz
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+/// Delivery audit (FR-NOTIF-05). dedupKey makes retries idempotent.
+model NotificationDelivery {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category    String
+  channel     String
+  dedupKey    String   @unique
+  status      String
+  detail      String?
+  attemptedAt DateTime @default(now()) @db.Timestamptz
+
+  @@index([userId, attemptedAt])
+  @@map("notification_deliveries")
+}
+
+/**
+ * ───────────────────────── subscriptions (Phase 5) ─────────────────────────
+ */
+
+model SubscriptionPlan {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  code            String         @unique
+  name            String
+  description     String?
+  priceCents      Int
+  currency        String
+  interval        String
+  providerPriceId String?
+  features        String[]       @default([])
+  active          Boolean        @default(true)
+  createdAt       DateTime       @default(now()) @db.Timestamptz
+  updatedAt       DateTime       @updatedAt @db.Timestamptz
+  subscriptions   Subscription[]
+
+  @@map("subscription_plans")
+}
+
+model Subscription {
+  id                     String           @id @default(uuid(7)) @db.Uuid
+  userId                 String           @db.Uuid
+  user                   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planId                 String           @db.Uuid
+  plan                   SubscriptionPlan @relation(fields: [planId], references: [id])
+  provider               String
+  providerCustomerId     String?
+  providerSubscriptionId String?          @unique
+  status                 String
+  currentPeriodEnd       DateTime?        @db.Timestamptz
+  cancelAtPeriodEnd      Boolean          @default(false)
+  createdAt              DateTime         @default(now()) @db.Timestamptz
+  updatedAt              DateTime         @updatedAt @db.Timestamptz
+  entitlements           Entitlement[]
+
+  @@index([userId])
+  @@map("subscriptions")
+}
+
+/// Entitlement ledger: grants and revocations are rows, never deletes.
+model Entitlement {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  userId         String        @db.Uuid
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feature        String
+  subscriptionId String?       @db.Uuid
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  grantedAt      DateTime      @default(now()) @db.Timestamptz
+  revokedAt      DateTime?     @db.Timestamptz
+  reason         String
+
+  @@index([userId, feature])
+  @@map("entitlements")
+}
+
+model PaymentTransaction {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider    String
+  providerRef String
+  amountCents Int
+  currency    String
+  status      String
+  occurredAt  DateTime @db.Timestamptz
+  createdAt   DateTime @default(now()) @db.Timestamptz
+
+  @@unique([provider, providerRef])
+  @@map("payment_transactions")
+}
+
+model WebhookEvent {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  provider    String
+  eventId     String
+  type        String
+  payloadHash String
+  status      String    @default("received")
+  error       String?
+  receivedAt  DateTime  @default(now()) @db.Timestamptz
+  processedAt DateTime? @db.Timestamptz
+
+  @@unique([provider, eventId])
+  @@map("webhook_events")
+}
+
+/**
+ * ───────────────────────── admin, audit, operations ─────────────────────────
+ */
+
+/// Append-only (UPDATE/DELETE blocked by trigger). Stores IDs and changed field names, never health values.
+model AuditLog {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  actorType     String
+  actorId       String?  @db.Uuid
+  subjectUserId String?  @db.Uuid
+  action        String
+  resourceType  String?
+  resourceId    String?
+  diff          Json?
+  requestId     String?
+  ipHash        String?
+  createdAt     DateTime @default(now()) @db.Timestamptz
+
+  @@index([subjectUserId, createdAt])
+  @@index([resourceType, resourceId])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}
+
+model SupportTicket {
+  id           String               @id @default(uuid(7)) @db.Uuid
+  userId       String?              @db.Uuid
+  user         User?                @relation("TicketOwner", fields: [userId], references: [id], onDelete: SetNull)
+  contactName  String?
+  contactEmail String?              @db.Citext
+  source       String               @default("portal")
+  category     String
+  subject      String
+  message      String
+  status       String               @default("open")
+  assignedToId String?              @db.Uuid
+  createdAt    DateTime             @default(now()) @db.Timestamptz
+  updatedAt    DateTime             @updatedAt @db.Timestamptz
+  replies      SupportTicketReply[]
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@map("support_tickets")
+}
+
+model SupportTicketReply {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  ticketId   String        @db.Uuid
+  ticket     SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  authorId   String?       @db.Uuid
+  authorType String
+  body       String
+  createdAt  DateTime      @default(now()) @db.Timestamptz
+
+  @@index([ticketId])
+  @@map("support_ticket_replies")
+}
+
+model FeatureFlag {
+  key         String   @id
+  enabled     Boolean
+  description String
+  updatedById String?  @db.Uuid
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  @@map("feature_flags")
+}
+
+model IdempotencyKey {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  userId         String   @db.Uuid
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key            String
+  method         String
+  path           String
+  requestHash    String
+  responseStatus Int
+  responseBody   Json
+  createdAt      DateTime @default(now()) @db.Timestamptz
+  expiresAt      DateTime @db.Timestamptz
+
+  @@unique([userId, key])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+model ImportJob {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  ownerUserId String    @db.Uuid
+  owner       User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  kind        String
+  fileName    String
+  status      String    @default("uploaded")
+  rawCsv      String?
+  rowCount    Int       @default(0)
+  headers     String[]  @default([])
+  mapping     Json?
+  result      Json?
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  committedAt DateTime? @db.Timestamptz
+  undoneAt    DateTime? @db.Timestamptz
+
+  @@index([ownerUserId, createdAt])
+  @@map("import_jobs")
+}
+
+/// "Recently deleted": encrypted snapshots of records the user deleted, restorable for 30 days (TrashService).
+model DeletedRecord {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  ownerUserId  String   @db.Uuid
+  owner        User     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  resourceType String
+  resourceId   String   @db.Uuid
+  model        String
+  /// AES-256-GCM (FieldCipher) — never plaintext
+  label        String
+  /// AES-256-GCM JSON snapshot of the row and its cascaded children
+  payload      String
+  deletedAt    DateTime @db.Timestamptz
+  expiresAt    DateTime @db.Timestamptz
+  createdAt    DateTime @default(now()) @db.Timestamptz
+
+  @@index([ownerUserId, deletedAt])
+  @@index([expiresAt])
+  @@map("deleted_records")
+}

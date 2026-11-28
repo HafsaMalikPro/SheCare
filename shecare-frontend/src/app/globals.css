@@ -1,0 +1,114 @@
+@import 'tailwindcss';
+
+/*
+ * SheCare design tokens (§13.3). Calm, premium, trustworthy; not exclusively pink.
+ * Status never relies on colour alone: confirmed vs estimated also differ by pattern, icon and label.
+ */
+@theme {
+  /* Brand: purple to pink. Token names kept ("sage" = primary purple) so every role's pages share one palette. */
+  --color-sage-50: #f7f2fe;
+  --color-sage-100: #ece1fc;
+  --color-sage-200: #dccbf7;
+  --color-sage-300: #c3a8ef;
+  --color-sage-500: #7f55d1;
+  --color-sage-700: #5b34b0;
+  --color-sage-800: #4a2994;
+  --color-sage-900: #2f1a63;
+  --color-ivory: #fbf8fe;
+  --color-sand: #f5effb;
+  --color-blush-100: #fce8f2;
+  --color-blush-300: #f5c6de;
+  --color-blush-600: #b23f86;
+  /* Text on blush-300 fills: >7:1 (WCAG AA). */
+  --color-blush-800: #7f1f58;
+  --color-lavender-100: #f3eefc;
+  --color-lavender-300: #e5dbf7;
+  --color-lavender-600: #6a4fa0;
+  --color-charcoal: #1d1530;
+  --color-muted: #5f5670;
+  --color-line: #e8def3;
+  --color-brand-from: #6a3fc0;
+  --color-brand-to: #b23f86;
+  --color-amber-300: #f1d4a6;
+  --color-amber-500: #d99b43;
+  --color-amber-800: #7a4e10;
+  --color-danger: #a33a32;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, ui-serif, serif;
+
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1.25rem;
+  --radius-xl: 1.75rem;
+
+  --shadow-soft: 0 1px 2px rgb(60 25 120 / 0.04), 0 8px 24px -12px rgb(60 25 120 / 0.16);
+  --shadow-lift: 0 2px 4px rgb(60 25 120 / 0.05), 0 18px 40px -18px rgb(60 25 120 / 0.28);
+}
+
+@layer base {
+  html {
+    background: var(--color-ivory);
+    background-image: radial-gradient(1200px 600px at 0% 0%, rgb(236 225 252 / 0.55), transparent 60%), radial-gradient(900px 500px at 100% 0%, rgb(252 232 242 / 0.5), transparent 60%);
+    background-attachment: fixed;
+    color: var(--color-charcoal);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    font-family: var(--font-sans);
+    min-height: 100dvh;
+  }
+  h1, h2, h3, .font-display {
+    font-family: var(--font-serif);
+    letter-spacing: -0.01em;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-sage-500);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  ::selection {
+    background: var(--color-sage-100);
+  }
+}
+
+/* Estimated items: lavender + diagonal hatch (pattern, not colour alone). */
+.estimate-hatch {
+  background-color: var(--color-lavender-100);
+  background-image: repeating-linear-gradient(135deg, rgb(106 79 160 / 0.2) 0 2px, transparent 2px 7px);
+}
+.confirmed-fill {
+  background-color: var(--color-blush-300);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.prose-sc h2 { font-size: 1.4rem; margin: 1.8rem 0 0.6rem; color: var(--color-sage-800); }
+.prose-sc h3 { font-size: 1.15rem; margin: 1.4rem 0 0.5rem; }
+.prose-sc p, .prose-sc li { line-height: 1.75; margin: 0.6rem 0; }
+.prose-sc ul { list-style: disc; padding-inline-start: 1.25rem; }
+.prose-sc ol { list-style: decimal; padding-inline-start: 1.25rem; }
+.prose-sc a { color: var(--color-sage-700); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Landing page: gentle floating feature cards (disabled for reduced motion). */
+@keyframes shecare-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+.float-slow { animation: shecare-float 6s ease-in-out infinite; }
+.float-slower { animation: shecare-float 8s ease-in-out infinite; animation-delay: -2s; }
+@media (prefers-reduced-motion: reduce) {
+  .float-slow, .float-slower { animation: none; }
+}
+
+/* Brand gradient (purple → pink), used by primary buttons and accents across every role. */
+.bg-brand-gradient { background-image: linear-gradient(90deg, var(--color-brand-from), var(--color-brand-to)); }
+.text-brand-gradient { background-image: linear-gradient(90deg, var(--color-brand-from), var(--color-brand-to)); -webkit-background-clip: text; background-clip: text; color: transparent; }

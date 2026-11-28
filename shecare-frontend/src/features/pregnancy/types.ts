@@ -1,0 +1,1 @@
+export interface PregnancyDto { id: string; label: string | null; startedOn: string | null; startBasis: string | null; estimatedDueDate: string | null; status: string; endedOn: string | null; notes: string | null; version: number; counts?: { events: number; appointments: number } }
