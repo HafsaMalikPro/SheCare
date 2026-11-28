@@ -14,9 +14,11 @@ jobs:
     services:
       postgres:
         image: postgres:16-alpine
-        env: { POSTGRES_USER: shecare, POSTGRES_PASSWORD: shecare_local_dev, POSTGRES_DB: shecare_app_dev }
+        # The image's POSTGRES_USER is a superuser, which bypasses row-level security. Use it only to create the app
+        # role below; the app, migrations and tests run as `shecare` (NOSUPERUSER NOBYPASSRLS), exactly as in production.
+        env: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: ci_admin_only, POSTGRES_DB: postgres }
         ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U shecare" --health-interval 5s --health-retries 10
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
@@ -32,9 +34,16 @@ jobs:
       - name: Use the default pnpm store (the committed virtualStoreDir is a local iCloud workaround)
         run: sed -i '/^virtualStoreDir:/d' pnpm-workspace.yaml
       - run: pnpm install --frozen-lockfile
-      - name: Create test databases
+      - name: Create the restricted app role and test databases
+        env: { PGPASSWORD: ci_admin_only }
         run: |
-          for db in shecare_app_shadow shecare_app_test shecare_app_e2e; do psql -h localhost -U shecare -d postgres -c "CREATE DATABASE $db"; done
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE shecare LOGIN PASSWORD 'shecare_local_dev' NOSUPERUSER NOBYPASSRLS CREATEDB NOCREATEROLE"
+          for db in shecare_app_dev shecare_app_shadow shecare_app_test shecare_app_e2e; do
+            psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db OWNER shecare"
+          done
+          PGPASSWORD=shecare_local_dev psql -h localhost -U shecare -d shecare_app_dev -Atc "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user" | grep -qx 'f|f'
+          echo "shecare is NOSUPERUSER NOBYPASSRLS"
       - name: Secret scan
         uses: gitleaks/gitleaks-action@v2
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
